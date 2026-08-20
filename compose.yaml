@@ -2,7 +2,7 @@ services:
   kindle-shelf:
     build:
       context: .
-    image: ${KINDLE_SHELF_IMAGE:-kindle-shelf:local}
+    image: kindle-shelf:local
     container_name: kindle-shelf
     restart: unless-stopped
     env_file:

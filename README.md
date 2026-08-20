@@ -1,8 +1,6 @@
 # Kindle 私人书架
 
-[![Docker](https://github.com/Carlingwang/kindle-shelf/actions/workflows/docker.yml/badge.svg)](https://github.com/Carlingwang/kindle-shelf/actions/workflows/docker.yml)
 [![Node.js 22](https://img.shields.io/badge/Node.js-22-31572c)](https://nodejs.org/)
-[![Docker image](https://img.shields.io/badge/GHCR-kindle--shelf-2f5443)](https://github.com/Carlingwang/kindle-shelf/pkgs/container/kindle-shelf)
 
 一个面向个人与小范围授权用户的轻量电子书中转站。它把 EPUB、MOBI、AZW3 整理为 Kindle 可下载的三种格式，提供邮箱登录、独立用户书库、管理员批量上传与精确授权，并默认在一小时后永久删除普通上传内容。
 
@@ -113,25 +111,6 @@ server {
 ```
 
 访问 `/login` 注册与配置中相同的管理员邮箱，然后使用 `/admin` 进入管理后台。
-
-## 使用 GitHub Container Registry 镜像
-
-主分支和版本标签会通过 GitHub Actions 自动验证代码并生成：
-
-```text
-ghcr.io/carlingwang/kindle-shelf:latest
-```
-
-私有仓库需要先使用拥有 `read:packages` 权限的 GitHub Token 登录：
-
-```bash
-echo "$GITHUB_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USER --password-stdin
-export KINDLE_SHELF_IMAGE=ghcr.io/carlingwang/kindle-shelf:latest
-docker compose pull
-docker compose up -d
-```
-
-不设置 `KINDLE_SHELF_IMAGE` 时，Compose 使用本地构建的 `kindle-shelf:local` 镜像。
 
 ## 管理员批量上传
 
