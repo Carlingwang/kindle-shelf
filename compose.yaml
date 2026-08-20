@@ -1,0 +1,23 @@
+services:
+  kindle-shelf:
+    build:
+      context: .
+    image: ${KINDLE_SHELF_IMAGE:-kindle-shelf:local}
+    container_name: kindle-shelf
+    restart: unless-stopped
+    env_file:
+      - ${KINDLE_ENV_FILE:-.env.production}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - kindle-data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+
+volumes:
+  kindle-data:
+    name: kindle-shelf-data

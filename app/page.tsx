@@ -2,9 +2,12 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import os from "node:os";
 import { getManagedBooks } from "@/lib/book-service";
-import { FORMATS, isLocalRequest } from "@/lib/library";
+import { FORMATS } from "@/lib/library";
+import { requirePageSession } from "@/lib/session";
+import { signOutAction } from "@/app/auth/actions";
+import { getLoadStatus } from "@/lib/load-status";
+import { isRetentionEnabled } from "@/lib/access-control";
 
 export const dynamic = "force-dynamic";
 
@@ -14,36 +17,30 @@ function formatBytes(bytes?: number) {
   return `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
-function getLanAddress() {
-  const interfaces = os.networkInterfaces();
-  const preferred = ["en0", "en1"];
-  for (const name of [...preferred, ...Object.keys(interfaces)]) {
-    for (const item of interfaces[name] ?? []) {
-      if (item.family === "IPv4" && !item.internal && !item.address.startsWith("169.254.")) return item.address;
-    }
-  }
-  return "这台 Mac 的局域网 IP";
+function minutesRemaining(expiresAt: string) {
+  return Math.max(1, Math.ceil((Date.parse(expiresAt) - Date.now()) / 60_000));
 }
 
 type HomeProps = { searchParams: Promise<{ q?: string; status?: string }> };
 
 export default async function Home({ searchParams }: HomeProps) {
+  const session = await requirePageSession("/");
+  const load = getLoadStatus();
   const params = await searchParams;
   const query = (params.q ?? "").trim();
   const status = params.status ?? "";
   const requestHeaders = await headers();
   const userAgent = requestHeaders.get("user-agent") ?? "";
-  const host = requestHeaders.get("host") ?? "";
-  const isLocalAdmin = isLocalRequest(new Request(`http://${host || "localhost"}/`, { headers: { host } }));
   const isKindle = /Kindle|Silk\/|KFTT|KFAPWI|Experimental WebKit/i.test(userAgent);
   if (isKindle) redirect(query ? `/kindle?q=${encodeURIComponent(query)}` : "/kindle");
 
-  const allBooks = await getManagedBooks();
+  const allBooks = await getManagedBooks(session.user.id);
+  const retentionEnabled = isRetentionEnabled(session.user.id);
   const foldedQuery = query.toLocaleLowerCase();
   const books = query
     ? allBooks.filter((book) => `${book.title} ${book.authors.join(" ")}`.toLocaleLowerCase().includes(foldedQuery))
     : allBooks;
-  const lanUrl = `http://${getLanAddress()}:8080`;
+  const kindleUrl = "https://kindle.lxykw.eu.org/kindle";
 
   return (
     <main className="site-shell">
@@ -52,14 +49,21 @@ export default async function Home({ searchParams }: HomeProps) {
           <span className="brand-mark">K</span><span>Kindle 书架</span>
         </Link>
         <div className="header-actions">
+          <span className={`load-badge load-${load.level}`} title={load.detail}><span aria-hidden="true" />{load.label}</span>
           <form className="search-form" action="/" method="get" role="search">
             <label htmlFor="q" className="visually-hidden">搜索书名或作者</label>
             <input id="q" name="q" defaultValue={query} placeholder="搜索书名或作者" />
             <button type="submit">搜索</button>
           </form>
-          {isLocalAdmin && <a className="add-book-link" href="#upload">添加书籍</a>}
+          <a className="add-book-link" href="#upload">添加书籍</a>
+          <form action={signOutAction}><button className="sign-out-button" type="submit">退出</button></form>
         </div>
       </header>
+
+      <section className="rights-warning" role="note">
+        <strong>{retentionEnabled ? "管理员保留书库" : "临时私有书库"} · {session.user.email}</strong>
+        <p>只允许上传你本人拥有合法权利的文件。普通上传一小时后永久删除；管理员可保留指定账户，并只向被明确授权的用户显示保留书籍。</p>
+      </section>
 
       {status && (
         <p className={status.startsWith("error:") ? "notice notice-error" : "notice"} role="status">
@@ -94,6 +98,7 @@ export default async function Home({ searchParams }: HomeProps) {
                 <div className="book-card-body">
                   <h2>{book.title}</h2>
                   <p className="book-author">{book.authors.join("、")}</p>
+                  <p className="expiry-label">{book.retained ? (book.accessMode === "shared" ? "管理员共享 · 长期保留" : "管理员保留") : `剩余约 ${minutesRemaining(book.expiresAt)} 分钟`}</p>
                   <div className="format-actions">
                     {FORMATS.map((format) => {
                       const filename = book.formats[format];
@@ -104,7 +109,7 @@ export default async function Home({ searchParams }: HomeProps) {
                       </a>;
                     })}
                   </div>
-                  {isLocalAdmin && <div className="admin-actions"><a href={`/books/${book.id}/edit`}>编辑</a><a className="delete-link" href={`/delete?id=${book.id}`}>移出</a></div>}
+                  {book.accessMode === "owner" && <div className="admin-actions"><a href={`/books/${book.id}/edit`}>编辑</a><a className="delete-link" href={`/delete?id=${book.id}`}>删除</a></div>}
                 </div>
               </li>
             ))}
@@ -112,7 +117,6 @@ export default async function Home({ searchParams }: HomeProps) {
         )}
       </section>
 
-      {isLocalAdmin && (
         <section className="upload-panel" id="upload" aria-labelledby="upload-title">
           <div className="upload-copy">
             <p className="section-kicker">NEW BOOK</p>
@@ -129,19 +133,20 @@ export default async function Home({ searchParams }: HomeProps) {
             <label className="field-label">封面 <span>可留空</span>
               <input type="file" name="cover" accept="image/jpeg,image/png,image/webp" />
             </label>
+            <label className="check-label"><input type="checkbox" name="fetchMissing" value="1" /> 联网补全缺失的书籍信息和封面（会增加等待时间）</label>
+            <label className="rights-check"><input type="checkbox" name="rightsConfirmed" value="yes" required /> 我确认只上传本人拥有合法权利的文件，并理解文件保存期限由管理员策略决定。</label>
             <button type="submit" className="primary-button">添加到书架</button>
           </form>
         </section>
-      )}
 
       <footer className="shelf-footer">
         <div className="kindle-address">
           <span>Kindle 访问地址</span>
-          <strong>{lanUrl}</strong>
+          <strong>{kindleUrl}</strong>
         </div>
         <div className="footer-notes">
-          <span><i className="status-dot" />局域网共享中</span>
-          <span>Mac 与 Kindle 保持在同一 Wi-Fi</span>
+          <span><i className="status-dot" />HTTPS 私有访问</span>
+          <span>自己的书籍 + 管理员明确授权的保留书籍</span>
         </div>
       </footer>
     </main>

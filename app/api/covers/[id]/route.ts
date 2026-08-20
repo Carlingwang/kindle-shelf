@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { getManagedBook } from "@/lib/book-service";
 import { coverPathFor, safeBookId } from "@/lib/library";
+import { getRequestSession } from "@/lib/session";
 
 export const runtime = "nodejs";
 
@@ -10,10 +11,12 @@ function imageType(data: Buffer) {
   return "image/jpeg";
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
+    const session = await getRequestSession(request);
+    if (!session) return new Response("请先登录", { status: 401 });
     const { id } = await context.params;
-    const book = await getManagedBook(safeBookId(id));
+    const book = await getManagedBook(session.user.id, safeBookId(id));
     if (!book) throw new Error("not found");
     const coverPath = await coverPathFor(book);
     if (!coverPath) throw new Error("not found");
@@ -22,7 +25,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       headers: {
         "Content-Type": imageType(data),
         "Content-Length": String(data.length),
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });

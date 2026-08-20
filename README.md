@@ -1,67 +1,204 @@
-# Kindle 书架
+# Kindle 私人书架
 
-一个运行在 Mac 上的轻量局域网电子书中转站。电脑端上传 EPUB、MOBI 或 AZW3，程序会自动整理书名、作者、封面和其他元数据，生成 EPUB、兼容版 MOBI、KP2 版 AZW3 三种文件。Kindle Paperwhite 2 可以直接使用实验性浏览器访问书架并下载。
+[![Docker](https://github.com/Carlingwang/kindle-shelf/actions/workflows/docker.yml/badge.svg)](https://github.com/Carlingwang/kindle-shelf/actions/workflows/docker.yml)
+[![Node.js 22](https://img.shields.io/badge/Node.js-22-31572c)](https://nodejs.org/)
+[![Docker image](https://img.shields.io/badge/GHCR-kindle--shelf-2f5443)](https://github.com/Carlingwang/kindle-shelf/pkgs/container/kindle-shelf)
 
-## 功能
+一个面向个人与小范围授权用户的轻量电子书中转站。它把 EPUB、MOBI、AZW3 整理为 Kindle 可下载的三种格式，提供邮箱登录、独立用户书库、管理员批量上传与精确授权，并默认在一小时后永久删除普通上传内容。
 
-- 简洁的电脑书架和专为老 Kindle 浏览器准备的无 JavaScript 下载页。
-- 上传任意一种支持格式，自动生成 EPUB、MOBI、AZW3 三种版本。
-- 优先读取书内元数据和封面，缺失时支持联网补全，也可以手动编辑后重新写入。
-- 自动清理乱码、广告后缀和异常文件名，统一使用 `书名 - 作者.ext`。
-- 每次转换后抽取全文并校验正文完整度，失败时保留上一个可用版本。
-- Kindle 文件使用个人文档模式保留内嵌封面，并针对 KP2 生成 500 像素高的首页缩略图。
-- 书籍、封面、日志和原文件备份全部保存在本机，不上传到云端。
+项目坚持三个边界：不提供公共书库、不允许跨用户浏览、只处理用户确认拥有合法权利的文件。
 
-## 当前稳定版本
+## 核心能力
 
-`v0.1.0` 是经过 Kindle Paperwhite 2 实机验证的备份版本：AZW3/MOBI 可以正常阅读并显示完整尺寸封面。由于 Kindle 固件对非商店书籍的限制，当前 Kindle 文件会归入“个人文档”，而不是“书籍”。后续实验版本将研究在“书籍”分类下保留封面的兼容方案；在实机确认前不会替换此稳定版本。
+- **Kindle 友好**：提供简洁电脑书架和无需 JavaScript 的老 Kindle 下载页。
+- **自动整理**：读取书内书名、作者、出版社、ISBN、简介和封面，生成 EPUB、兼容版 MOBI 与 KP2 版 AZW3。
+- **账号隔离**：Better Auth 邮箱/密码登录，SQLite 会话，安全 Cookie，登录与注册限流。
+- **短期存储**：普通上传的书籍、封面、转换文件、日志和原文件默认一小时后永久删除。
+- **管理员控制**：创建账号、重置密码、撤销旧会话、设置长期保留和逐书可见范围。
+- **批量授权上传**：管理员可选择多本书和多个目标用户；未选择的用户完全看不到这些书。
+- **小服务器优化**：浏览器逐本提交、服务端全局串行转换、上传流式写盘，避免 Calibre 并发耗尽内存。
+- **轻量拥堵提示**：根据系统负载及排队任务显示“访问通畅 / 正在处理 / 访问繁忙”。
 
-## 环境要求
+## 权限与保留模型
 
-- macOS
-- Node.js 22 或更高版本
-- [Calibre](https://calibre-ebook.com/)（程序调用其转换和元数据工具）
+| 内容来源 | 文件所有者 | 默认可见范围 | 保存策略 |
+| --- | --- | --- | --- |
+| 普通用户上传 | 上传用户 | 仅本人 | 一小时后永久删除 |
+| 管理员保留的用户书籍 | 原上传用户 | 本人；管理员可额外授权 | 管理员控制 |
+| 管理员批量上传 | 独立管理员书库 | 仅本次勾选的用户 | 长期保留 |
 
-## 使用方法
+管理员书籍不会伪装成某个个人用户的文件。同一本管理员书籍重新上传时，可见名单以本次选择为准，避免旧授权残留。
 
-1. 双击 `启动Kindle书架.command`。
-2. 在自动打开的 Mac 页面上传一本电子书；书名、作者、封面可以留空。
-3. 把页面显示的“Kindle 访问地址”输入 Kindle 实验性浏览器。
-4. 优先下载 AZW3；如果某一本书在老 Kindle 上排版异常，下载兼容版 MOBI。
+## 工作方式
 
-Mac 和 Kindle 必须连接同一个 Wi-Fi。运行期间不要关闭启动程序的终端窗口。上传和编辑只允许从本机 `localhost` 操作，局域网设备只能浏览和下载。
+```text
+电脑 / Kindle 浏览器
+        │ HTTPS
+        ▼
+   反向代理
+        │ 127.0.0.1:8080
+        ▼
+ Next.js 应用 ── Better Auth + SQLite
+        │
+        ├── Calibre 串行转换队列
+        └── Docker 持久卷 /data
+```
 
-首次运行会自动安装网页依赖并构建程序。电子书默认保存在项目的 `library` 文件夹，该目录已被 Git 忽略，不会随源码提交。
+应用、Calibre、ImageMagick 和健康检查均封装在同一个非 root 容器中。数据库、书籍、封面和转换产物只写入 Docker 持久卷，不上传到第三方存储。
 
-## 处理流程
+## 快速部署
 
-- 优先读取书内已有的书名、作者、出版社、语言、ISBN、简介和封面。
-- 缺失信息时，中文书先从豆瓣匹配，随后可由 Calibre 的 Google、Open Library 和 Google Images 元数据插件补全。
-- 清理广告后缀、乱码和超长标题，使用 `书名 - 作者.ext` 命名。
-- 以 EPUB 为统一母版，MOBI 使用通用的 MOBI 6，AZW3 使用 `kindle_pw` 输出配置；两种 Kindle 文件都会标记为个人文档，让设备使用书内封面。
-- 把 Calibre 默认的 160×240 内嵌缩略图升级为最长边 500 像素，避免 KP2 首页按原尺寸显示时封面明显小于书架卡片。
-- 使用 Calibre 的 metadata/polish 工具把信息和封面真正写入三个文件。
-- 每种格式都会重新抽取全文并检查正文比例，也会重新抽取封面；任何一种校验失败时都不会替换书架文件。
-- 重新生成前，现有文件会备份到 `library/.kindle-shelf/originals`。
-- 转换日志保存在 `library/.kindle-shelf/logs`。
+### 1. 准备环境
 
-## 关于 Kindle 首页封面
+- Linux 服务器，推荐至少 1 vCPU、1 GB 内存，并配置少量 swap
+- Docker Engine 24+ 与 Docker Compose v2
+- 一个已经解析到服务器的域名
+- Nginx、Caddy 或其他 HTTPS 反向代理
 
-Kindle 会把普通的旁加载 AZW3/MOBI 当成亚马逊商店书籍，并尝试根据 ASIN 下载首页缩略图；匹配失败时，固件会用默认封面替换文件内嵌封面。程序现在使用 Calibre 的 `--share-not-sync` 生成个人文档，不写入商店 ASIN/EBOK 标记，让 Kindle 直接采用书内封面；同时把文件内 Calibre 默认生成的 160×240 小缩略图替换为最长边 500 像素的版本，使 KP2 书架显示尺寸接近数据线导入的效果。这会让文件归入个人文档，并且没有 Whispersync；本程序本来就是本地下载，因此不影响正常阅读。
-
-如果某个固件仍替换封面，USB 方式是最后的兜底：Calibre 会把对应缩略图额外写入 Kindle 的 `system/thumbnails`，并在重新连接设备时恢复被亚马逊删除的缩略图。
-
-## 依赖与实现取舍
-
-程序复用 Calibre 的 `ebook-convert`、`ebook-meta`、`ebook-polish` 和 `fetch-ebook-metadata`，并借鉴 Calibre-Web Automated 的自动转换、原文件备份和元数据写回思路。没有引入数据库、Docker 或后台任务队列，保持单机一键启动。
-
-可通过环境变量 `KINDLE_LIBRARY_DIR` 把电子书目录改到其他位置。
-
-## 开发与验证
+### 2. 下载并配置
 
 ```bash
+git clone https://github.com/Carlingwang/kindle-shelf.git
+cd kindle-shelf
+cp .env.example .env.production
+openssl rand -hex 32
+```
+
+编辑 `.env.production`：
+
+```dotenv
+BETTER_AUTH_URL=https://kindle.example.com
+BETTER_AUTH_SECRET=粘贴刚生成的随机值
+KINDLE_ADMIN_EMAIL=admin@example.com
+```
+
+| 变量 | 必需 | 说明 |
+| --- | --- | --- |
+| `BETTER_AUTH_URL` | 是 | 对外访问的完整 HTTPS 地址，不要带末尾斜杠 |
+| `BETTER_AUTH_SECRET` | 是 | 至少 32 字节的独立随机密钥 |
+| `KINDLE_ADMIN_EMAIL` | 是 | 管理员登录邮箱 |
+| `KINDLE_ADMIN_EMAILS` | 否 | 其他管理员邮箱，使用英文逗号分隔 |
+
+### 3. 启动容器
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl http://127.0.0.1:8080/api/health
+```
+
+Compose 默认只监听 `127.0.0.1:8080`，不能从公网绕过 HTTPS 反向代理直接访问。
+
+### 4. 配置 Nginx 与 HTTPS
+
+反向代理的关键配置如下；证书可由 Certbot 或你现有的证书系统管理：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name kindle.example.com;
+
+    client_max_body_size 100m;
+    proxy_read_timeout 900s;
+    proxy_send_timeout 900s;
+
+    location / {
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_pass http://127.0.0.1:8080;
+    }
+}
+```
+
+访问 `/login` 注册与配置中相同的管理员邮箱，然后使用 `/admin` 进入管理后台。
+
+## 使用 GitHub Container Registry 镜像
+
+主分支和版本标签会通过 GitHub Actions 自动验证代码并生成：
+
+```text
+ghcr.io/carlingwang/kindle-shelf:latest
+```
+
+私有仓库需要先使用拥有 `read:packages` 权限的 GitHub Token 登录：
+
+```bash
+echo "$GITHUB_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USER --password-stdin
+export KINDLE_SHELF_IMAGE=ghcr.io/carlingwang/kindle-shelf:latest
+docker compose pull
+docker compose up -d
+```
+
+不设置 `KINDLE_SHELF_IMAGE` 时，Compose 使用本地构建的 `kindle-shelf:local` 镜像。
+
+## 管理员批量上传
+
+1. 打开 `/admin`。
+2. 一次选择多本 EPUB、MOBI 或 AZW3，单本不超过 100 MB。
+3. 勾选允许查看的用户；未勾选用户不会获得列表、封面或下载权限。
+4. 确认拥有文件的合法权利后提交。
+5. 浏览器逐本上传，后台逐本转换；单本失败不会阻断后续文件。
+
+“联网补全缺失信息”默认关闭。书内元数据已经完整时建议保持关闭，可以显著减少等待时间和外部网络依赖。
+
+## 格式转换策略
+
+- 以 EPUB 作为统一母版。
+- MOBI 使用通用 MOBI 6，AZW3 使用 `kindle_pw` 输出配置。
+- Kindle 文件使用个人文档模式保留内嵌封面，并生成 500 像素高的 KP2 首页缩略图。
+- 转换后重新抽取正文并检查完整度；验证失败不会替换上一个可用版本。
+- 文件名清理广告后缀、非法字符与过长标题，避免 Linux 的 `ENAMETOOLONG` 错误。
+- 重新生成前把现有文件备份到用户目录内的 originals 区域。
+
+Kindle 固件通常会把旁加载文件归入“个人文档”而非商店“书籍”，且不提供 Whispersync。这是为了让设备优先使用文件内封面，而不是尝试下载不存在的亚马逊商店缩略图。
+
+## 数据备份与升级
+
+所有持久数据位于名为 `kindle-shelf-data` 的 Docker 卷。最简单可靠的备份方式是在短暂停机后归档整个卷：
+
+```bash
+mkdir -p backups
+docker compose stop kindle-shelf
+docker run --rm \
+  -v kindle-shelf-data:/data:ro \
+  -v "$PWD/backups:/backup" \
+  alpine tar -czf /backup/kindle-shelf-data.tar.gz -C /data .
+docker compose start kindle-shelf
+```
+
+源码升级前先备份，然后执行：
+
+```bash
+git pull --ff-only
+docker compose up -d --build
+docker compose ps
+```
+
+## 安全说明
+
+- 容器以 UID 10001 的非 root 用户运行，丢弃全部 Linux capabilities，并启用 `no-new-privileges`。
+- 上传接口要求有效会话、同源请求和权利确认；管理员接口另行检查配置的管理员邮箱。
+- 用户目录物理隔离，读取、下载、封面、编辑和删除均重新校验所有权或明确授权。
+- `.env*`、SQLite、电子书、日志、SSH/TLS 密钥均被 Git 和 Docker 构建上下文排除。
+- 部署前应阅读 [SECURITY.md](SECURITY.md)，并定期更新基础镜像和 npm 依赖。
+
+## 本地开发与验证
+
+本地开发需要 Node.js 22+、Calibre 和 ImageMagick：
+
+```bash
+npm ci
 npm test
+npm run typecheck
 npm run lint
 npm run build
-npm start
+npm run dev
 ```
+
+当前自动化测试覆盖账号隔离、保留策略、精确授权替换、管理员书库默认隐藏，以及转换任务全局串行化。
+
+## 版权与使用边界
+
+本项目只用于处理你本人拥有合法权利的电子书文件。它不提供书籍来源、公共检索、公共分享或绕过数字版权保护的功能。部署者需要自行遵守所在地区的版权、隐私与数据保护法律。

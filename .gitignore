@@ -28,8 +28,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# Runtime environment files. Keep the documented, secret-free template.
 .env*
+!.env.example
 library/*
 !library/.gitkeep
 
@@ -43,3 +44,5 @@ next-env.d.ts
 /.wrangler/
 /outputs/
 /work/
+/.data/
+/.playwright-cli/

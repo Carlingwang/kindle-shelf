@@ -1,4 +1,6 @@
 import { getManagedBooks } from "@/lib/book-service";
+import { getRequestSession } from "@/lib/session";
+import { getLoadStatus } from "@/lib/load-status";
 
 export const runtime = "nodejs";
 
@@ -9,9 +11,12 @@ function escapeHtml(value: string) {
 }
 
 export async function GET(request: Request) {
+  const session = await getRequestSession(request);
+  if (!session) return new Response(null, { status: 303, headers: { Location: "/login?returnTo=%2Fkindle" } });
   const url = new URL(request.url);
+  const load = getLoadStatus();
   const query = (url.searchParams.get("q") ?? "").trim();
-  const allBooks = await getManagedBooks();
+  const allBooks = await getManagedBooks(session.user.id);
   const folded = query.toLocaleLowerCase();
   const books = query
     ? allBooks.filter((book) => `${book.title} ${book.authors.join(" ")}`.toLocaleLowerCase().includes(folded))
@@ -25,6 +30,7 @@ export async function GET(request: Request) {
       ${cover}
       <strong class="title">${escapeHtml(book.title)}</strong>
       <small>${escapeHtml(book.authors.join("、"))}</small>
+      <small>${book.retained ? (book.accessMode === "shared" ? "管理员共享 · 长期保留" : "管理员保留") : `剩余约 ${Math.max(1, Math.ceil((Date.parse(book.expiresAt) - Date.now()) / 60000))} 分钟`}</small>
       <div class="downloads">
         ${book.formats.azw3 ? `<a class="download primary" title="下载 AZW3" href="/api/books/${encodeURIComponent(book.id)}/azw3">AZW3</a>` : ""}
         ${book.formats.mobi ? `<a class="download" title="下载 MOBI" href="/api/books/${encodeURIComponent(book.id)}/mobi">MOBI</a>` : ""}
@@ -53,13 +59,16 @@ export async function GET(request: Request) {
     .downloads{margin-top:12px}.download{display:inline-block;min-width:82px;height:46px;margin:0 3px 6px;padding:0 9px;border:2px solid #111;color:#111;background:#fff;text-align:center;text-decoration:none;font-size:15px;font-weight:bold;line-height:42px}
     .download.primary{background:#111;color:#fff}.empty{padding:80px 10px;background:#fff;border:1px solid #888;border-bottom:18px solid #654c38;text-align:center;font-family:Georgia,"STSong",serif;font-size:24px}
     .foot{margin:32px 0 10px;padding-top:18px;border-top:1px solid #888;font-size:13px;text-align:center}
+    .warning{margin:16px 0;padding:12px;border:2px solid #7a4f2b;background:#fff8df;font-size:14px}.load{margin:12px 0;padding:8px 10px;border:1px solid #666;background:#fff;font-size:13px;font-weight:bold}
   </style>
 </head>
 <body><div class="page">
   <div class="head"><h1>我的书架</h1><p class="count">${books.length} 本</p></div>
+  <p class="warning">仅可上传和下载拥有合法权利的文件。这里合并显示 ${escapeHtml(session.user.email)} 自己的书籍，以及管理员明确授权的保留书籍。</p>
+  <p class="load">服务器状态：${escapeHtml(load.label)} · ${escapeHtml(load.detail)}</p>
   <form class="search" action="/kindle" method="get"><input name="q" value="${escapeHtml(query)}" placeholder="搜索书名或作者"><button type="submit">搜索</button></form>
   ${books.length ? `<ol class="shelf">${items}</ol>` : `<div class="empty">${empty}</div>`}
-  <p class="foot">保持 Kindle 与 Mac 连接同一个 Wi-Fi</p>
+  <p class="foot">HTTPS 私有书架 · 跨账户书籍仅由管理员授权</p>
 </div></body></html>`;
 
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });

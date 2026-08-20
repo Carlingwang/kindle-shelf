@@ -4,30 +4,32 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
-  ALLOWED_EXTENSIONS,
+  findBookGrant,
+  getBookGrantsForViewer,
+  isRetentionEnabled,
+} from "@/lib/access-control";
+import {
   BookFormat,
   CatalogBook,
-  COVER_DIR,
   FORMATS,
-  LIBRARY_DIR,
-  LOG_DIR,
-  ORIGINALS_DIR,
-  WORK_DIR,
+  RETENTION_MS,
   cleanFilename,
   cleanMetadataText,
   coverPathFor,
   ensureLibrary,
   extensionOf,
   findBookByIdentity,
+  getBook,
   getBooks,
   looksGarbled,
   makeBookId,
   makeFilename,
   normalizeAuthors,
   normalizeTitle,
-  readCatalog,
+  purgeExpiredBooks,
+  safeBookFilePath,
   upsertBook,
-  writeCatalog,
+  userStorage,
 } from "@/lib/library";
 
 const execFileAsync = promisify(execFile);
@@ -37,21 +39,25 @@ const TOOL_CANDIDATES: Record<string, string[]> = {
     "/Applications/calibre.app/Contents/MacOS/ebook-convert",
     "/opt/homebrew/bin/ebook-convert",
     "/usr/local/bin/ebook-convert",
+    "/usr/bin/ebook-convert",
   ],
   "ebook-meta": [
     "/Applications/calibre.app/Contents/MacOS/ebook-meta",
     "/opt/homebrew/bin/ebook-meta",
     "/usr/local/bin/ebook-meta",
+    "/usr/bin/ebook-meta",
   ],
   "ebook-polish": [
     "/Applications/calibre.app/Contents/MacOS/ebook-polish",
     "/opt/homebrew/bin/ebook-polish",
     "/usr/local/bin/ebook-polish",
+    "/usr/bin/ebook-polish",
   ],
   "fetch-ebook-metadata": [
     "/Applications/calibre.app/Contents/MacOS/fetch-ebook-metadata",
     "/opt/homebrew/bin/fetch-ebook-metadata",
     "/usr/local/bin/fetch-ebook-metadata",
+    "/usr/bin/fetch-ebook-metadata",
   ],
 };
 
@@ -67,6 +73,7 @@ export type BookMetadata = {
 };
 
 export type ProcessOptions = {
+  ownerId: string;
   sourcePath: string;
   sourceName: string;
   manualTitle?: string;
@@ -78,6 +85,11 @@ export type ProcessOptions = {
   coverPath?: string;
   existingBookId?: string;
   fetchMissing?: boolean;
+};
+
+export type ManagedBook = CatalogBook & {
+  accessMode: "owner" | "shared";
+  retained: boolean;
 };
 
 type RunContext = {
@@ -190,6 +202,32 @@ async function findTool(name: keyof typeof TOOL_CANDIDATES) {
   throw new Error(`没有找到 Calibre 的 ${name}，请先安装 Calibre`);
 }
 
+let ebookMetaCoverOption: Promise<boolean> | null = null;
+
+async function extractCover(
+  ebookMeta: string,
+  sourcePath: string,
+  destination: string,
+  context: RunContext,
+) {
+  ebookMetaCoverOption ??= execFileAsync(ebookMeta, ["--help"], {
+    encoding: "utf8",
+    maxBuffer: 2 * 1024 * 1024,
+  }).then((result) => `${result.stdout}\n${result.stderr}`.includes("--disallow-rendered-cover")).catch(() => false);
+  const supportsStrictCover = await ebookMetaCoverOption;
+  await runOptional(context, ebookMeta, [
+    sourcePath,
+    "--get-cover",
+    destination,
+    ...(supportsStrictCover ? ["--disallow-rendered-cover"] : []),
+  ], 60_000);
+  try {
+    return (await fs.stat(destination)).size > 2_000;
+  } catch {
+    return false;
+  }
+}
+
 async function appendLog(logPath: string, text: string) {
   await fs.appendFile(logPath, `${text.trimEnd()}\n`, "utf8");
 }
@@ -236,15 +274,11 @@ async function inspectBook(sourcePath: string, sourceName: string, workDir: stri
   const opfPath = path.join(workDir, `embedded-${randomUUID()}.opf`);
   const coverPath = path.join(workDir, `embedded-${randomUUID()}.jpg`);
   await runTool(context, ebookMeta, [sourcePath, "--to-opf", opfPath], 60_000);
-  await runOptional(context, ebookMeta, [sourcePath, "--get-cover", coverPath, "--disallow-rendered-cover"], 60_000);
+  const hasCover = await extractCover(ebookMeta, sourcePath, coverPath, context);
   const metadata = parseOpf(await fs.readFile(opfPath, "utf8"));
   const filenameMetadata = metadataFromFilename(sourceName);
   if (!metadata.title || metadata.title === "未命名书籍" || looksGarbled(metadata.title)) metadata.title = filenameMetadata.title;
   if (metadata.authors.length === 0 || metadata.authors.some(looksGarbled)) metadata.authors = filenameMetadata.authors;
-  let hasCover = false;
-  try {
-    hasCover = (await fs.stat(coverPath)).size > 2_000;
-  } catch {}
   return { metadata, coverPath: hasCover ? coverPath : null };
 }
 
@@ -353,8 +387,10 @@ async function downloadCover(url: string, destination: string, context: RunConte
 }
 
 async function normalizeCover(source: string, destination: string, context: RunContext) {
-  const sips = "/usr/bin/sips";
-  const result = await runOptional(context, sips, ["-s", "format", "jpeg", "-s", "formatOptions", "88", source, "--out", destination], 60_000);
+  const hasSips = await fs.access("/usr/bin/sips").then(() => true).catch(() => false);
+  const result = hasSips
+    ? await runOptional(context, "/usr/bin/sips", ["-s", "format", "jpeg", "-s", "formatOptions", "88", source, "--out", destination], 60_000)
+    : await runOptional(context, "/usr/bin/convert", [source, "-auto-orient", "-quality", "88", destination], 60_000);
   if (!result) {
     await fs.copyFile(source, destination);
   }
@@ -379,13 +415,14 @@ function readExthNumber(book: Buffer, exthStart: number, wantedType: number) {
 
 async function enlargeKindleEmbeddedThumbnail(filePath: string, coverPath: string, context: RunContext) {
   const thumbnailPath = `${filePath}.thumbnail.jpg`;
-  const generated = await runOptional(context, "/usr/bin/sips", [
-    "-s", "format", "jpeg",
-    "-s", "formatOptions", "75",
-    "-Z", "500",
-    coverPath,
-    "--out", thumbnailPath,
-  ], 60_000);
+  const hasSips = await fs.access("/usr/bin/sips").then(() => true).catch(() => false);
+  const generated = hasSips
+    ? await runOptional(context, "/usr/bin/sips", [
+      "-s", "format", "jpeg", "-s", "formatOptions", "75", "-Z", "500", coverPath, "--out", thumbnailPath,
+    ], 60_000)
+    : await runOptional(context, "/usr/bin/convert", [
+      coverPath, "-auto-orient", "-resize", "500x500>", "-quality", "75", thumbnailPath,
+    ], 60_000);
   if (!generated) throw new Error("无法生成 Kindle 首页缩略图");
 
   try {
@@ -478,22 +515,18 @@ async function verifyFormat(filePath: string, format: BookFormat, baselineLength
   const coverPath = path.join(workDir, `verify-${format}.jpg`);
   const length = await textLength(filePath, textPath, context);
   const ratio = baselineLength > 0 ? length / baselineLength : 1;
-  await runOptional(context, ebookMeta, [filePath, "--get-cover", coverPath, "--disallow-rendered-cover"], 60_000);
-  let hasCover = false;
-  try {
-    hasCover = (await fs.stat(coverPath)).size > 2_000;
-  } catch {}
+  const hasCover = await extractCover(ebookMeta, filePath, coverPath, context);
   const size = (await fs.stat(filePath)).size;
   const readable = size > 20_000 && length > 1_000 && ratio >= 0.72;
   if (!readable) throw new Error(`${format.toUpperCase()} 完整性校验失败（正文比例 ${Math.round(ratio * 100)}%）`);
   return { readable, textRatio: Number(ratio.toFixed(3)), hasCover, size };
 }
 
-async function backupExisting(book: CatalogBook | null, destinationFiles: string[], backupRoot: string) {
+async function backupExisting(ownerId: string, book: CatalogBook | null, destinationFiles: string[], backupRoot: string) {
   const candidates = new Set([...(book ? Object.values(book.formats) : []), ...destinationFiles].filter(Boolean));
   let copied = 0;
   for (const filename of candidates) {
-    const source = path.join(LIBRARY_DIR, filename);
+    const source = safeBookFilePath(ownerId, filename);
     try {
       await fs.access(source);
       await fs.mkdir(backupRoot, { recursive: true });
@@ -505,10 +538,15 @@ async function backupExisting(book: CatalogBook | null, destinationFiles: string
 }
 
 export async function processBook(options: ProcessOptions): Promise<CatalogBook> {
-  await ensureLibrary();
+  const startedAt = Date.now();
+  let lookupMs = 0;
+  let onlineLookup = false;
+  await ensureLibrary(options.ownerId);
+  await purgeExpiredBooks(options.ownerId);
+  const storage = userStorage(options.ownerId);
   const jobId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
-  const workDir = path.join(WORK_DIR, jobId);
-  const logPath = path.join(LOG_DIR, `${jobId}.log`);
+  const workDir = path.join(storage.workDir, jobId);
+  const logPath = path.join(storage.logDir, `${jobId}.log`);
   const context: RunContext = { logPath };
   await fs.mkdir(workDir, { recursive: true });
   await appendLog(logPath, `Kindle Shelf conversion job ${jobId}\nSource: ${options.sourceName}`);
@@ -522,29 +560,31 @@ export async function processBook(options: ProcessOptions): Promise<CatalogBook>
 
     let chosenCover = options.coverPath ?? inspected.coverPath;
     if (options.fetchMissing !== false && metadataNeedsLookup(metadata, Boolean(chosenCover))) {
+      onlineLookup = true;
+      const lookupStartedAt = Date.now();
       const containsCjk = /[\u3400-\u9fff]/u.test(`${metadata.title}${metadata.authors.join("")}`);
-      if (containsCjk) {
-        const douban = await fetchDoubanMetadata(metadata.title, metadata.authors);
-        if (douban) {
-          mergeMissing(metadata, douban);
-          if (!chosenCover && douban.coverUrl) {
-            const downloaded = path.join(workDir, "douban-cover.jpg");
-            if (await downloadCover(douban.coverUrl, downloaded, context)) chosenCover = downloaded;
-          }
+      const [douban, calibre] = await Promise.all([
+        containsCjk ? fetchDoubanMetadata(metadata.title, metadata.authors) : Promise.resolve(null),
+        fetchCalibreMetadata(metadata, workDir, context),
+      ]);
+      if (douban) {
+        mergeMissing(metadata, douban);
+        if (!chosenCover && douban.coverUrl) {
+          const downloaded = path.join(workDir, "douban-cover.jpg");
+          if (await downloadCover(douban.coverUrl, downloaded, context)) chosenCover = downloaded;
         }
       }
-      if (metadataNeedsLookup(metadata, Boolean(chosenCover))) {
-        const calibre = await fetchCalibreMetadata(metadata, workDir, context);
-        if (calibre) {
-          mergeMissing(metadata, calibre);
-          const calibreCover = path.join(workDir, "online-cover.jpg");
-          if (!chosenCover) {
-            try {
-              if ((await fs.stat(calibreCover)).size > 2_000) chosenCover = calibreCover;
-            } catch {}
-          }
+      if (calibre) {
+        mergeMissing(metadata, calibre);
+        const calibreCover = path.join(workDir, "online-cover.jpg");
+        if (!chosenCover) {
+          try {
+            if ((await fs.stat(calibreCover)).size > 2_000) chosenCover = calibreCover;
+          } catch {}
         }
       }
+      lookupMs = Date.now() - lookupStartedAt;
+      await appendLog(logPath, `\nTIMING metadata-lookup: ${lookupMs}ms`);
     }
 
     applyManualMetadata(metadata, options);
@@ -553,12 +593,12 @@ export async function processBook(options: ProcessOptions): Promise<CatalogBook>
     if (metadata.authors.length === 0) metadata.authors = ["未知作者"];
     if (!metadata.language) metadata.language = /[\u3400-\u9fff]/u.test(metadata.title) ? "zh" : "en";
 
-    const previousByIdentity = await findBookByIdentity(metadata.title, metadata.authors);
-    const existingBooks = await getBooks();
+    const previousByIdentity = await findBookByIdentity(options.ownerId, metadata.title, metadata.authors);
+    const existingBooks = await getBooks(options.ownerId);
     const existing = options.existingBookId
       ? existingBooks.find((book) => book.id === options.existingBookId) ?? null
       : previousByIdentity;
-    const bookId = existing?.id ?? makeBookId(metadata.title, metadata.authors);
+    const bookId = existing?.id ?? makeBookId(options.ownerId, metadata.title, metadata.authors);
     if (existing?.identifiers?.["mobi-asin"]) metadata.identifiers["mobi-asin"] = existing.identifiers["mobi-asin"];
 
     const normalizedCover = path.join(workDir, "cover.jpg");
@@ -630,7 +670,17 @@ export async function processBook(options: ProcessOptions): Promise<CatalogBook>
     }
     const baselineLength = await textLength(canonical, path.join(workDir, "baseline.txt"), context);
     const verification: CatalogBook["verification"] = {};
-    for (const format of FORMATS) {
+    const canonicalStat = await fs.stat(canonical);
+    if (canonicalStat.size <= 20_000 || baselineLength <= 1_000) {
+      throw new Error("EPUB 完整性校验失败（正文内容不足）");
+    }
+    verification.epub = {
+      readable: true,
+      textRatio: 1,
+      hasCover: finalCoverExists,
+      size: canonicalStat.size,
+    };
+    for (const format of ["mobi", "azw3"] as const) {
       verification[format] = await verifyFormat(outputs[format], format, baselineLength, workDir, context);
     }
     // ebook-meta --get-cover refreshes Calibre's embedded 160x240 thumbnail as
@@ -638,30 +688,43 @@ export async function processBook(options: ProcessOptions): Promise<CatalogBook>
     if (finalCoverExists) {
       await enlargeKindleEmbeddedThumbnail(outputs.mobi, normalizedCover, context);
       await enlargeKindleEmbeddedThumbnail(outputs.azw3, normalizedCover, context);
-      if (verification.mobi) verification.mobi.size = (await fs.stat(outputs.mobi)).size;
-      if (verification.azw3) verification.azw3.size = (await fs.stat(outputs.azw3)).size;
+      if (verification.mobi) verification.mobi.size = (await fs.stat(/* turbopackIgnore: true */ outputs.mobi)).size;
+      if (verification.azw3) verification.azw3.size = (await fs.stat(/* turbopackIgnore: true */ outputs.azw3)).size;
     }
 
     const destinationNames = Object.fromEntries(FORMATS.map((format) => [format, makeFilename(metadata.title, metadata.authors, format)])) as Record<BookFormat, string>;
-    const backupRoot = path.join(ORIGINALS_DIR, bookId, jobId);
-    await backupExisting(existing, Object.values(destinationNames), backupRoot);
+    const destinationPaths = Object.fromEntries(
+      FORMATS.map((format) => [format, safeBookFilePath(options.ownerId, destinationNames[format])]),
+    ) as Record<BookFormat, string>;
+    const backupRoot = path.join(storage.originalsDir, bookId, jobId);
+    await backupExisting(options.ownerId, existing, Object.values(destinationNames), backupRoot);
 
-    for (const format of FORMATS) {
-      await fs.rename(outputs[format], path.join(LIBRARY_DIR, destinationNames[format]));
+    const movedFormats: BookFormat[] = [];
+    try {
+      for (const format of FORMATS) {
+        await fs.rename(outputs[format], destinationPaths[format]);
+        movedFormats.push(format);
+      }
+    } catch (error) {
+      await Promise.all(
+        movedFormats.map((format) => fs.rename(destinationPaths[format], outputs[format]).catch(() => undefined)),
+      );
+      throw error;
     }
     const coverFile = `${bookId}.jpg`;
-    if (finalCoverExists) await fs.copyFile(normalizedCover, path.join(COVER_DIR, coverFile));
+    if (finalCoverExists) await fs.copyFile(normalizedCover, path.join(storage.coverDir, coverFile));
 
     if (existing) {
       for (const oldFilename of Object.values(existing.formats)) {
         if (!Object.values(destinationNames).includes(oldFilename)) {
-          await fs.rm(path.join(LIBRARY_DIR, oldFilename), { force: true });
+          await fs.rm(safeBookFilePath(options.ownerId, oldFilename), { force: true });
         }
       }
     }
 
     const book: CatalogBook = {
       id: bookId,
+      ownerId: options.ownerId,
       title: metadata.title,
       authors: metadata.authors,
       publisher: metadata.publisher,
@@ -673,10 +736,18 @@ export async function processBook(options: ProcessOptions): Promise<CatalogBook>
       coverFile: finalCoverExists ? coverFile : existing?.coverFile,
       sourceName: options.sourceName,
       metadataSource: metadata.source,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      expiresAt: existing?.expiresAt ?? new Date(Date.now() + RETENTION_MS).toISOString(),
       verification,
+      processing: {
+        totalMs: Date.now() - startedAt,
+        lookupMs,
+        onlineLookup,
+      },
     };
-    await upsertBook(book);
+    await upsertBook(options.ownerId, book);
+    await appendLog(logPath, `TIMING total: ${book.processing?.totalMs ?? Date.now() - startedAt}ms`);
     await appendLog(logPath, `\nSUCCESS: ${book.title} - ${book.authors.join("、")}`);
     await fs.rm(workDir, { recursive: true, force: true });
     return book;
@@ -686,75 +757,45 @@ export async function processBook(options: ProcessOptions): Promise<CatalogBook>
   }
 }
 
-export async function syncLegacyBooks() {
-  await ensureLibrary();
-  const catalog = await readCatalog();
-  const tracked = new Set(Object.values(catalog.books).flatMap((book) => Object.values(book.formats)));
-  const entries = await fs.readdir(LIBRARY_DIR, { withFileTypes: true });
-  const untracked = entries.filter((entry) => entry.isFile() && ALLOWED_EXTENSIONS.has(extensionOf(entry.name)) && !tracked.has(entry.name));
-  if (untracked.length === 0) return Object.values(catalog.books);
-
-  const migrationDir = path.join(WORK_DIR, `migration-${randomUUID()}`);
-  const logPath = path.join(LOG_DIR, `migration-${new Date().toISOString().replace(/[:.]/g, "-")}.log`);
-  const context: RunContext = { logPath };
-  await fs.mkdir(migrationDir, { recursive: true });
-  try {
-    for (const entry of untracked) {
-      const sourcePath = path.join(LIBRARY_DIR, entry.name);
-      let inspected: Awaited<ReturnType<typeof inspectBook>>;
-      try {
-        inspected = await inspectBook(sourcePath, entry.name, migrationDir, context);
-      } catch {
-        const fallback = metadataFromFilename(entry.name);
-        inspected = {
-          metadata: { ...fallback, authors: fallback.authors.length ? fallback.authors : ["未知作者"], identifiers: {}, source: "embedded" },
-          coverPath: null,
-        };
-      }
-      const id = makeBookId(inspected.metadata.title, inspected.metadata.authors);
-      const existing = catalog.books[id];
-      const format = extensionOf(entry.name) as BookFormat;
-      const coverFile = existing?.coverFile ?? (inspected.coverPath ? `${id}.jpg` : undefined);
-      if (!existing?.coverFile && inspected.coverPath) await normalizeCover(inspected.coverPath, path.join(COVER_DIR, `${id}.jpg`), context);
-      catalog.books[id] = {
-        id,
-        title: inspected.metadata.title,
-        authors: inspected.metadata.authors.length ? inspected.metadata.authors : ["未知作者"],
-        publisher: existing?.publisher ?? inspected.metadata.publisher,
-        language: existing?.language ?? inspected.metadata.language,
-        isbn: existing?.isbn ?? inspected.metadata.isbn,
-        description: existing?.description ?? inspected.metadata.description,
-        identifiers: { ...inspected.metadata.identifiers, ...existing?.identifiers },
-        formats: { ...existing?.formats, [format]: entry.name },
-        coverFile,
-        sourceName: existing?.sourceName ?? entry.name,
-        metadataSource: existing?.metadataSource ?? "embedded",
-        updatedAt: new Date((await fs.stat(sourcePath)).mtimeMs).toISOString(),
-        verification: existing?.verification,
-      };
-    }
-    await writeCatalog(catalog);
-  } finally {
-    await fs.rm(migrationDir, { recursive: true, force: true });
-  }
-  return Object.values(catalog.books);
+export async function getManagedBooks(ownerId: string) {
+  const ownBooks = await getOwnedManagedBooks(ownerId);
+  const grants = getBookGrantsForViewer(ownerId);
+  const sharedBooks: Array<ManagedBook | null> = await Promise.all(grants.map(async (grant) => {
+    if (!isRetentionEnabled(grant.ownerId)) return null;
+    await purgeExpiredBooks(grant.ownerId);
+    const book = await getBook(grant.ownerId, grant.bookId);
+    return book ? { ...book, accessMode: "shared" as const, retained: true } : null;
+  }));
+  return [...ownBooks, ...sharedBooks.filter((book): book is ManagedBook => book !== null)]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function getManagedBooks() {
-  await syncLegacyBooks();
-  return getBooks();
+export async function getManagedBook(ownerId: string, id: string) {
+  const owned = await getOwnedManagedBook(ownerId, id);
+  if (owned) return owned;
+  const grant = findBookGrant(ownerId, id);
+  if (!grant || !isRetentionEnabled(grant.ownerId)) return null;
+  await purgeExpiredBooks(grant.ownerId);
+  const book = await getBook(grant.ownerId, grant.bookId);
+  return book ? { ...book, accessMode: "shared" as const, retained: true } : null;
 }
 
-export async function getManagedBook(id: string) {
-  await syncLegacyBooks();
-  const books = await getBooks();
-  return books.find((book) => book.id === id) ?? null;
+export async function getOwnedManagedBooks(ownerId: string): Promise<ManagedBook[]> {
+  await purgeExpiredBooks(ownerId);
+  const retained = isRetentionEnabled(ownerId);
+  return (await getBooks(ownerId)).map((book) => ({ ...book, accessMode: "owner", retained }));
+}
+
+export async function getOwnedManagedBook(ownerId: string, id: string): Promise<ManagedBook | null> {
+  await purgeExpiredBooks(ownerId);
+  const book = await getBook(ownerId, id);
+  return book ? { ...book, accessMode: "owner", retained: isRetentionEnabled(ownerId) } : null;
 }
 
 export async function bestSourceFor(book: CatalogBook) {
   for (const format of FORMATS) {
     const filename = book.formats[format];
-    if (filename) return { filename, path: path.join(LIBRARY_DIR, filename) };
+    if (filename) return { filename, path: safeBookFilePath(book.ownerId, filename) };
   }
   return null;
 }

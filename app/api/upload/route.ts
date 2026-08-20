@@ -4,12 +4,13 @@ import { randomUUID } from "node:crypto";
 import { processBook } from "@/lib/book-service";
 import {
   ALLOWED_EXTENSIONS,
-  WORK_DIR,
   cleanFilename,
   ensureLibrary,
   extensionOf,
-  isLocalRequest,
+  userStorage,
 } from "@/lib/library";
+import { getRequestSession } from "@/lib/session";
+import { withTrackedConversion } from "@/lib/load-status";
 
 export const runtime = "nodejs";
 
@@ -27,8 +28,10 @@ function redirect(status: string, bookId?: string) {
 export async function POST(request: Request) {
   let uploadDir = "";
   try {
-    if (!isLocalRequest(request)) return new Response("上传功能只允许在运行程序的 Mac 上使用", { status: 403 });
+    const session = await getRequestSession(request);
+    if (!session) return new Response("请先登录", { status: 401 });
     const formData = await request.formData();
+    if (formData.get("rightsConfirmed") !== "yes") return redirect("error:请确认只上传你本人拥有合法权利的文件");
     const file = formData.get("book");
     const cover = formData.get("cover");
     if (!(file instanceof File) || file.size === 0) return redirect("error:请选择一本电子书");
@@ -37,8 +40,8 @@ export async function POST(request: Request) {
     const extension = extensionOf(filename);
     if (!filename || !ALLOWED_EXTENSIONS.has(extension)) return redirect("error:只支持 EPUB、MOBI 或 AZW3");
 
-    await ensureLibrary();
-    uploadDir = path.join(WORK_DIR, `upload-${randomUUID()}`);
+    await ensureLibrary(session.user.id);
+    uploadDir = path.join(userStorage(session.user.id).workDir, `upload-${randomUUID()}`);
     await fs.mkdir(uploadDir, { recursive: true });
     const sourcePath = path.join(uploadDir, filename);
     await fs.writeFile(sourcePath, Buffer.from(await file.arrayBuffer()), { flag: "wx" });
@@ -53,15 +56,17 @@ export async function POST(request: Request) {
       await fs.writeFile(coverPath, Buffer.from(await cover.arrayBuffer()), { flag: "wx" });
     }
 
-    const book = await processBook({
+    const book = await withTrackedConversion(() => processBook({
+      ownerId: session.user.id,
       sourcePath,
       sourceName: filename,
       coverPath,
       manualTitle: String(formData.get("title") ?? ""),
       manualAuthors: String(formData.get("authors") ?? ""),
-      fetchMissing: true,
-    });
-    return redirect("已生成 EPUB、MOBI、AZW3，并完成正文与封面校验", book.id);
+      fetchMissing: formData.get("fetchMissing") === "1",
+    }));
+    const seconds = Math.max(1, Math.round((book.processing?.totalMs ?? 0) / 1000));
+    return redirect(`已生成三种格式，用时约 ${seconds} 秒`, book.id);
   } catch (error) {
     const message = error instanceof Error ? error.message : "上传或转换失败，请重试";
     return redirect(`error:${message}`);

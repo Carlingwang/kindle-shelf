@@ -68,6 +68,8 @@ h1, h2, h3 { font-family: Georgia, "Songti SC", "STSong", serif; }
 }
 
 .header-actions { display: flex; align-items: center; gap: 12px; }
+.header-actions form { margin: 0; }
+.header-actions .load-badge { margin: 0; }
 
 .search-form { display: flex; }
 .search-form input {
@@ -99,6 +101,15 @@ h1, h2, h3 { font-family: Georgia, "Songti SC", "STSong", serif; }
 }
 .search-form button { color: #fff; background: var(--ink); border-radius: 0 8px 8px 0; }
 .add-book-link { color: #fff; background: var(--green); }
+.sign-out-button {
+  min-height: 40px;
+  padding: 8px 12px;
+  color: #5d5951;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
 
 .notice {
   margin: 24px 0 -12px;
@@ -109,6 +120,18 @@ h1, h2, h3 { font-family: Georgia, "Songti SC", "STSong", serif; }
   border-radius: 9px;
 }
 .notice-error { color: #713f38; background: #f3e1dc; border-color: #d9b8b0; }
+
+.rights-warning {
+  margin: 24px 0 0;
+  padding: 16px 18px;
+  color: #624623;
+  background: #fff7dc;
+  border: 1px solid #dcc894;
+  border-radius: 10px;
+  line-height: 1.65;
+}
+.rights-warning strong { display: block; margin-bottom: 4px; }
+.rights-warning p { margin: 0; font-size: 13px; }
 
 .library { padding-top: 52px; }
 .library-heading {
@@ -200,6 +223,7 @@ h1, h2, h3 { font-family: Georgia, "Songti SC", "STSong", serif; }
 .book-card-body { min-width: 0; padding-top: 16px; }
 .book-card h2 { margin: 0; font-size: 18px; line-height: 1.35; }
 .book-author { margin: 5px 0 11px; color: var(--muted); font-size: 12px; }
+.expiry-label { margin: -5px 0 10px; color: #91624c; font-size: 10px; font-weight: bold; }
 .format-actions { display: flex; justify-content: center; gap: 5px; }
 .format-download {
   min-width: 55px;
@@ -284,6 +308,120 @@ h1, h2, h3 { font-family: Georgia, "Songti SC", "STSong", serif; }
 .field-label input[type="file"] { padding: 4px 0; border: 0; font-size: 11px; }
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .primary-button { width: 100%; margin-top: 2px; color: var(--green); background: #dfe8bd; }
+.rights-check {
+  display: block;
+  margin: 13px 0;
+  padding: 12px;
+  color: #f6edcf;
+  background: rgba(0,0,0,0.18);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.rights-check input { margin-right: 7px; }
+
+.auth-shell { width: 100%; max-width: 620px; margin: 0 auto; padding: 58px 28px; }
+.auth-heading { display: flex; align-items: center; gap: 13px; margin-bottom: 24px; }
+.auth-heading .brand-mark { margin: 0; }
+.auth-heading h1 { margin: 0; font-size: 34px; }
+.auth-card { padding: 27px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 24px rgba(62,53,43,0.08); }
+.auth-card-single { margin-top: 22px; }
+.auth-card h2 { margin: 0 0 20px; font-size: 25px; }
+.auth-card .primary-button { color: #fff; background: var(--green); }
+.auth-switch { margin: 18px 0 0; color: var(--muted); font-size: 13px; text-align: center; }
+.auth-switch a, .admin-entry a { color: var(--green); font-weight: bold; }
+.admin-entry { margin: 18px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
+
+.load-badge {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  margin: 16px 0 0;
+  padding: 6px 10px;
+  color: #36513f;
+  background: #e3ece3;
+  border: 1px solid #c2d0c2;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: bold;
+}
+.load-badge > span:first-child { width: 7px; height: 7px; background: #5d8667; border-radius: 50%; }
+.load-badge.load-moderate { color: #745b28; background: #f4ecd4; border-color: #dfcea0; }
+.load-badge.load-moderate > span:first-child { background: #bf8c29; }
+.load-badge.load-busy { color: #7b3933; background: #f2dfdc; border-color: #d9b8b2; }
+.load-badge.load-busy > span:first-child { background: #aa554b; }
+
+.admin-shell { width: 100%; max-width: 1180px; margin: 0 auto; padding: 0 34px 54px; }
+.admin-masthead .load-badge { margin: 0; }
+.admin-email { color: var(--muted); font-size: 12px; }
+.admin-intro { display: flex; align-items: end; justify-content: space-between; gap: 30px; padding: 48px 0 24px; }
+.admin-intro h1 { margin: 0; font-size: 42px; }
+.admin-intro > p { max-width: 520px; margin: 0; color: var(--muted); font-size: 13px; text-align: right; }
+.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.metric-grid article { padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 11px; }
+.metric-grid span { display: block; color: var(--muted); font-size: 11px; }
+.metric-grid strong { display: block; margin-top: 7px; color: var(--green); font: bold 28px Georgia, "Songti SC", serif; }
+.admin-panel { margin-top: 28px; padding: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 13px; }
+.admin-panel-heading { display: flex; align-items: end; justify-content: space-between; margin-bottom: 17px; }
+.admin-panel-heading h2 { margin: 0; font-size: 25px; }
+.admin-panel-heading > span { color: var(--muted); font-size: 11px; }
+.table-scroll { width: 100%; overflow-x: auto; }
+.admin-panel table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.admin-panel th { padding: 10px 9px; color: var(--muted); border-bottom: 2px solid var(--line); text-align: left; white-space: nowrap; }
+.admin-panel td { padding: 12px 9px; border-bottom: 1px solid #e4ded4; vertical-align: top; }
+.admin-panel td strong, .admin-panel td small { display: block; }
+.admin-panel td small { max-width: 290px; margin-top: 3px; color: var(--muted); }
+.admin-panel .empty-row { padding: 32px; color: var(--muted); text-align: center; }
+.admin-inline-grid { display: grid; grid-template-columns: 1fr 1.4fr 1fr auto; gap: 12px; align-items: end; }
+.admin-inline-grid label { color: var(--muted); font-size: 11px; font-weight: bold; }
+.admin-inline-grid input, .password-reset-form input {
+  width: 100%; margin-top: 6px; padding: 10px 11px; color: var(--ink); background: #fff;
+  border: 1px solid #cfc7bb; border-radius: 6px; font: inherit;
+}
+.admin-inline-grid .primary-button { width: auto; min-width: 110px; margin: 0; padding: 11px 16px; color: #fff; background: var(--green); }
+.admin-toggle, .visibility-chip, .password-reset-form button {
+  padding: 7px 10px; color: #5d554b; background: #eee9e0; border: 1px solid #cec5b8; border-radius: 999px;
+  font-size: 10px; font-weight: bold; cursor: pointer;
+}
+.admin-toggle.is-on, .visibility-chip.is-visible { color: #fff; background: var(--green); border-color: var(--green); }
+.password-reset-form { display: flex; min-width: 220px; gap: 6px; align-items: end; }
+.password-reset-form input { min-width: 135px; margin: 0; padding: 7px 8px; font-size: 11px; }
+.password-reset-form button { flex: 0 0 auto; border-radius: 6px; }
+.admin-help { margin: -5px 0 16px; color: var(--muted); font-size: 11px; }
+.visibility-list { display: flex; min-width: 220px; flex-wrap: wrap; gap: 6px; }
+.visibility-list form { margin: 0; }
+.admin-batch-panel { border-color: #bfcabe; box-shadow: 0 10px 28px rgba(59, 78, 64, 0.06); }
+.admin-batch-grid { display: grid; grid-template-columns: minmax(260px, 0.8fr) minmax(360px, 1.2fr); gap: 18px; }
+.admin-file-picker, .admin-user-picker { min-width: 0; padding: 17px; background: #f8f5ef; border: 1px solid #d8d0c5; border-radius: 9px; }
+.admin-file-picker { display: flex; flex-direction: column; gap: 9px; color: var(--ink); font-size: 12px; font-weight: bold; }
+.admin-file-picker input { width: 100%; color: var(--muted); font-size: 11px; }
+.admin-file-picker small { color: var(--muted); font-weight: normal; line-height: 1.5; }
+.admin-user-picker { margin: 0; }
+.admin-user-picker legend { padding: 0 6px; color: var(--ink); font-size: 12px; font-weight: bold; }
+.admin-user-picker-actions { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; }
+.admin-user-picker-actions button { padding: 5px 9px; color: var(--green); background: #fff; border: 1px solid #c9d1c8; border-radius: 999px; font-size: 10px; cursor: pointer; }
+.admin-user-picker-actions span { margin-left: auto; color: var(--muted); font-size: 10px; }
+.admin-user-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; max-height: 190px; overflow-y: auto; }
+.admin-user-options > label { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 9px; background: #fff; border: 1px solid #ddd6cb; border-radius: 7px; cursor: pointer; }
+.admin-user-options input { flex: 0 0 auto; }
+.admin-user-options span, .admin-user-options strong, .admin-user-options small { display: block; min-width: 0; }
+.admin-user-options strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-user-options small { overflow: hidden; margin-top: 2px; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-user-options p { margin: 8px 0; color: var(--muted); font-size: 11px; }
+.admin-batch-options { display: flex; flex-wrap: wrap; gap: 16px; margin: 15px 0; color: #53564e; font-size: 11px; }
+.admin-batch-options label { display: flex; align-items: center; gap: 6px; }
+.admin-batch-submit { width: auto; min-width: 190px; margin: 0; color: #fff; background: var(--green); }
+.admin-batch-submit:disabled { cursor: not-allowed; opacity: 0.5; }
+.admin-batch-progress { margin-top: 16px; }
+.admin-batch-progress progress { width: 100%; height: 8px; accent-color: var(--green); }
+.admin-batch-progress ol { margin: 10px 0 0; padding: 0; list-style: none; }
+.admin-batch-progress li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 10px; border-bottom: 1px solid #e4ded4; font-size: 10px; }
+.admin-batch-progress li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-batch-progress li span { flex: 0 0 auto; color: var(--muted); }
+.admin-batch-progress .batch-done span { color: var(--green); }
+.admin-batch-progress .batch-error span { color: #934f45; }
+.admin-footer { padding: 24px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
 
 .shelf-footer {
   margin-top: 76px;
@@ -318,6 +456,30 @@ h1, h2, h3 { font-family: Georgia, "Songti SC", "STSong", serif; }
 .confirm-card { max-width: 560px; margin: 80px auto; padding: 34px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .confirm-card h1 { font-size: 32px; }
 .confirm-name { margin: 22px 0; padding: 14px; background: var(--paper-deep); border-radius: 7px; }
+
+@media (max-width: 760px) {
+  .site-shell { padding: 0 18px 38px; }
+  .masthead { align-items: flex-start; gap: 16px; padding: 18px 0; }
+  .header-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .search-form { order: 3; width: 100%; }
+  .search-form input { width: 100%; }
+  .upload-panel, .edit-layout { grid-template-columns: 1fr; }
+  .upload-panel { padding: 28px 22px; }
+  .auth-shell { padding: 28px 16px; }
+  .admin-shell { padding: 0 16px 38px; }
+  .admin-intro { display: block; padding-top: 34px; }
+  .admin-intro > p { margin-top: 10px; text-align: left; }
+  .metric-grid { grid-template-columns: 1fr 1fr; }
+  .admin-inline-grid { grid-template-columns: 1fr; }
+  .admin-inline-grid .primary-button { width: 100%; }
+  .admin-batch-grid { grid-template-columns: 1fr; }
+  .admin-user-options { grid-template-columns: 1fr; }
+  .admin-batch-submit { width: 100%; }
+  .admin-batch-progress li { display: block; }
+  .admin-batch-progress li span { display: block; margin-top: 4px; }
+  .admin-masthead { align-items: flex-start; }
+  .admin-masthead .header-actions { justify-content: flex-end; }
+}
 .danger-button { color: #fff; background: #934f45; }
 .cancel-link { margin-left: 14px; }
 

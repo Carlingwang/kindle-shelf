@@ -1,9 +1,9 @@
-import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { getManagedBook } from "@/lib/book-service";
-import { FORMATS, isLocalRequest, safeBookId } from "@/lib/library";
+import { getOwnedManagedBook } from "@/lib/book-service";
+import { FORMATS, safeBookId } from "@/lib/library";
+import { requirePageSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +15,8 @@ export default async function EditBookPage({
   searchParams: Promise<{ status?: string }>;
 }) {
   const { id } = await params;
-  const requestHeaders = await headers();
-  const host = requestHeaders.get("host") ?? "";
-  if (!isLocalRequest(new Request(`http://${host || "localhost"}/`, { headers: { host } }))) notFound();
-  const book = await getManagedBook(safeBookId(id));
+  const session = await requirePageSession(`/books/${id}/edit`);
+  const book = await getOwnedManagedBook(session.user.id, safeBookId(id));
   if (!book) notFound();
   const status = (await searchParams).status ?? "";
 
@@ -37,6 +35,7 @@ export default async function EditBookPage({
           <p className="section-kicker">书籍信息</p>
           <h1>检查并写回电子书</h1>
           <p className="edit-intro">保存后会重新生成三种格式，并把书名、作者、封面等信息真正写进每个文件，而不只是改网页显示。</p>
+          <p className="notice">{book.retained ? "此账户已由管理员设为保留账户，保存后书籍仍会长期保留。" : "编辑不会延长保存期限；本书仍会在最初上传一小时后永久删除。"}</p>
           {status && <p className={status.startsWith("error:") ? "notice notice-error" : "notice"}>{status.replace(/^error:/, "")}</p>}
           <form className="metadata-form" action={`/api/books/${book.id}/metadata`} method="post" encType="multipart/form-data">
             <label className="field-label">书名<input name="title" defaultValue={book.title} required /></label>

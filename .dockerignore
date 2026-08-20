@@ -1,0 +1,13 @@
+.git
+.github
+.next
+.data
+node_modules
+npm-debug.log*
+library/*
+!library/.gitkeep
+.env*
+tests
+examples
+build
+worker
